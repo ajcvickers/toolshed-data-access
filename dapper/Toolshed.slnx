@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Toolshed/Toolshed.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Toolshed.Tests/Toolshed.Tests.csproj" />
+  </Folder>
+</Solution>

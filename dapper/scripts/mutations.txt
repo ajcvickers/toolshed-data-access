@@ -1,0 +1,285 @@
+# Deliberate bugs that the test suite must catch. scripts/mutation-check.sh applies each one, runs the named tests, and
+# reverts it. Each was found by a review as a break no test caught, or pins a rule whose break would be easy to miss.
+# Write @ and $ in perl expressions as \@ and \$.
+#
+# Not listed because no test can see it (defense in depth with an identical response): LedgerPostings' already-waived
+# check (the unique waives_entry_id index gives the same 409).
+
+# ---- GEN-8 error precedence (RequestChecks) ----
+file: src/Toolshed/Infrastructure/Http/RequestChecks.cs
+perl: s/        caller.RequireRole\(minimumRole\);\n/        if (ChangesState(http.Request)) caller.EnsureNotSuspended();\n        caller.RequireRole(minimumRole);\n/
+tests: FullyQualifiedName~ForbiddenBeforeSuspendedTests
+
+file: src/Toolshed/Infrastructure/Http/RequestChecks.cs
+perl: s/            http.GetCaller\(\).RequireVisible\(owner\(resource\)\);/            _ = owner;/
+tests: FullyQualifiedName~A_member_naming_another_member_gets_404|FullyQualifiedName~RequestChecksTests
+
+file: src/Toolshed/Infrastructure/Http/RequestChecks.cs
+perl: s/ \|\| HttpMethods.IsDelete\(request.Method\)//
+tests: FullyQualifiedName~RequestChecksTests
+
+# ---- Idempotency (§7) ----
+file: src/Toolshed/Infrastructure/Idempotency/IdempotencyStore.cs
+perl: s/interval '24 hours' <= excluded/interval '24 hours' < excluded/
+tests: FullyQualifiedName~Idempotency.IdempotencyTests
+
+file: src/Toolshed/Infrastructure/Http/RequestTransactionFilter.cs
+perl: s/return query < 0 \? target : target\[\.\.query\];/return target;/
+tests: FullyQualifiedName~Operations.KestrelTests
+
+file: src/Toolshed/Infrastructure/Http/RequestTransactionFilter.cs
+perl: s/await IdempotencyStore.CompleteAsync\(connection, claim, response, transaction\);\n                await db.CommitAsync\(\);/await db.CommitAsync();\n                await IdempotencyStore.CompleteAsync(connection, claim, response);/
+tests: FullyQualifiedName~IdempotencyDurabilityTests
+
+file: src/Toolshed/Program.cs
+perl: s/    await IdempotencyStore.ForgetUnfinishedAsync\(connection, transaction\);\n//
+tests: FullyQualifiedName~IdempotencyDurabilityTests
+
+file: src/Toolshed/Infrastructure/Idempotency/Fingerprint.cs
+perl: s/\(number == 0 \? "0" : number.ToString\("R", CultureInfo.InvariantCulture\)\)/number.ToString("R", CultureInfo.InvariantCulture)/
+tests: FullyQualifiedName~Unit.FingerprintTests
+
+file: src/Toolshed/Infrastructure/Idempotency/Fingerprint.cs
+perl: s/element.EnumerateObject\(\).OrderBy\(p => p.Name, StringComparer.Ordinal\)/element.EnumerateObject()/
+tests: FullyQualifiedName~Unit.PropertyTests
+
+file: src/Toolshed/Infrastructure/Idempotency/Fingerprint.cs
+perl: s/element.WriteTo\(writer\); \/\/ strings/writer.WriteRawValue(element.GetRawText(), true); \/\/ strings/
+tests: FullyQualifiedName~Unit.PropertyTests|FullyQualifiedName~Unit.FingerprintTests
+
+# ---- Text and input rules (GEN-3, GEN-10) ----
+file: src/Toolshed/Infrastructure/TextRules.cs
+perl: s/            else if \(char.IsSurrogate\(value\[i\]\)\)\n            \{\n                return false;\n            \}/            else if (false) { }/
+tests: FullyQualifiedName~Unit.PropertyTests|FullyQualifiedName~InputHygieneTests
+
+file: src/Toolshed/Infrastructure/TextRules.cs
+perl: s/value.ToLowerInvariant\(\)/new string(value.Select(c => c < (char)128 ? char.ToLowerInvariant(c) : c).ToArray())/
+tests: FullyQualifiedName~Unit.PropertyTests|FullyQualifiedName~ToolTextTests
+
+file: src/Toolshed/Infrastructure/TextRules.cs
+perl: s/public static string Trim\(string value\) => value.Trim\(\);/public static string Trim(string value) => value.Trim(' ');/
+tests: FullyQualifiedName~Unit.PropertyTests|FullyQualifiedName~ToolTextTests
+
+file: src/Toolshed/Infrastructure/TextRules.cs
+perl: s/value.EnumerateRunes\(\).Count\(\)/value.Length/
+tests: FullyQualifiedName~Unit.PropertyTests|FullyQualifiedName~ToolTextTests|FullyQualifiedName~MemberETagAndPrecedenceTests
+
+file: src/Toolshed/Infrastructure/Database/Migrations/0002_tools.sql
+perl: s/name_lower         text collate "C" not null/name_lower         text not null/
+tests: FullyQualifiedName~ToolTextTests
+
+# ---- Time (OPS-3) ----
+file: src/Toolshed/Infrastructure/Clock/RequestClock.cs
+perl: s/_now \?\?= server.UtcNow/server.UtcNow/
+tests: FullyQualifiedName~RequestClockTests
+
+file: src/Toolshed/Infrastructure/Clock/AppClock.cs
+perl: s/await StoreAsync\(offset\);/await StoreAsync(now.ToUniversalTime().Ticks);/; s/Interlocked.Exchange\(ref _offsetTicks, offset \?\? 0\);/Interlocked.Exchange(ref _offsetTicks, offset is null ? 0 : offset.Value - DateTime.UtcNow.Ticks);/
+tests: FullyQualifiedName~RestartTests
+
+file: src/Toolshed/Members/AdminSeeder.cs
+perl: s/(                now,\n            \},\n            transaction\);\n)/$1        await connection.ExecuteAsync("update members set api_key_hash = \@h where is_builtin_admin", new { h = ApiKeys.Hash(adminKey) }, transaction);\n/
+tests: FullyQualifiedName~RestartTests
+
+# ---- Fees and the ledger (FEE-*, LED-*) ----
+file: src/Toolshed/Reservations/ExpirySweep.cs
+perl: s/returning id, member_id, start_date, daily_fee_cents/returning id, member_id, start_date, (select t.daily_fee_cents from tools t where t.id = reservations.tool_id) as daily_fee_cents/
+tests: FullyQualifiedName~FeeSourceTests
+
+file: src/Toolshed/Reservations/ExpirySweep.cs
+perl: s/where daily_fee_cents > 0/where true/
+tests: FullyQualifiedName~FeeSourceTests
+
+file: src/Toolshed/Loans/Checkout.cs
+perl: s/today, reservation.EndDate, reservation.DailyFeeCents, tool.DepositCents/today, reservation.EndDate, tool.DailyFeeCents, tool.DepositCents/
+tests: FullyQualifiedName~FeeSourceTests
+
+file: src/Toolshed/Loans/LoanReturn.cs
+perl: s/2 \* loan.DailyFeeCents \* Math.Max/3 * loan.DailyFeeCents * Math.Max/
+tests: FullyQualifiedName~ReturnLoanTests|FullyQualifiedName~OverdueTests
+
+file: src/Toolshed/Ledger/LedgerQueries.cs
+perl: s/order by e.posted_at, e.id/order by e.id/
+tests: FullyQualifiedName~FeeSourceTests
+
+file: src/Toolshed/Ledger/LedgerPostings.cs
+perl: s/(            AmountCents = -entry.AmountCents,\n            PostedAt = )now/$1entry.PostedAt/
+tests: FullyQualifiedName~WaiveTests
+
+# ---- Booking, checkout, cancel (RES-*, LOAN-*) ----
+file: src/Toolshed/Reservations/Booking.cs
+perl: s/(        if \(tool.Retired.*?\n        \}\n)(        if \(member.Status == "suspended"\)\n        \{\n            throw Problem.MemberSuspended\(\);\n        \}\n)/$2$1/s
+tests: FullyQualifiedName~BookingRuleOrderTests
+
+file: src/Toolshed/Reservations/Booking.cs
+perl: s/(        if \(member.Status == "suspended"\)\n        \{\n            throw Problem.MemberSuspended\(\);\n        \}\n)(        if \(member.BalanceCents > BalanceLimitCents\)\n        \{\n            throw Problem.BalanceLimitExceeded\(\);\n        \}\n)/$2$1/
+tests: FullyQualifiedName~BookingRuleOrderTests
+
+file: src/Toolshed/Reservations/Booking.cs
+perl: s/(        if \(member.BalanceCents > BalanceLimitCents\)\n        \{\n            throw Problem.BalanceLimitExceeded\(\);\n        \}\n)(.*?throw Problem.ActiveLimitExceeded\(\);\n        \}\n)/$2$1/s
+tests: FullyQualifiedName~BookingRuleOrderTests
+
+file: src/Toolshed/Reservations/Booking.cs
+perl: s/(        if \(await ReservationQueries.CountActiveItemsAsync.*?throw Problem.ActiveLimitExceeded\(\);\n        \}\n)(.*?throw Problem.ReservationConflict\(\);\n        \}\n)/$2$1/s
+tests: FullyQualifiedName~BookingRuleOrderTests
+
+file: src/Toolshed/Reservations/Booking.cs
+perl: s/\n            \|\| \(walkIn && await LoanQueries.ToolHasActiveLoanAsync\(connection, tool.Id, transaction\)\)\)/)/
+tests: FullyQualifiedName~BookingRuleOrderTests|FullyQualifiedName~WalkInTests
+
+file: src/Toolshed/Loans/Checkout.cs
+perl: s/if \(tool.Condition == "broken" \|\| await LoanQueries.ToolHasActiveLoanAsync\(connection, tool.Id, transaction\)\)/if (tool.Condition == "broken")/
+tests: FullyQualifiedName~CheckoutRuleTests
+
+file: src/Toolshed/Reservations/BlockingIntervals.cs
+perl: s/where r.status = 'reserved' and/where r.status in ('reserved', 'checked-out') and/
+tests: FullyQualifiedName~ToolBlockingTests
+
+file: src/Toolshed/Reservations/ReservationsEndpoints.cs
+perl: s/load: \(\) => ReservationQueries.FindForUpdateAsync\(connection, id, transaction\)/load: () => ReservationQueries.FindAsync(connection, id)/
+tests: FullyQualifiedName~CancelReservationTests.Parallel
+
+file: src/Toolshed/Loans/LoanQueries.cs
+perl: s/l.due_date < \@today\)\)/l.due_date <= \@today))/
+tests: FullyQualifiedName~ListLoansTests
+
+# ---- Reports (REP-*) ----
+file: src/Toolshed/Reports/ReportQueries.cs
+perl: s/where e.posted_at >= \(\@from::date\)/where e.posted_at > (\@from::date)/
+tests: FullyQualifiedName~UtilizationEdgeTests
+
+file: src/Toolshed/Reports/ReportQueries.cs
+perl: s/and e.posted_at < \(\@to::date\)/and e.posted_at <= (\@to::date)/
+tests: FullyQualifiedName~UtilizationEdgeTests
+
+file: src/Toolshed/Reports/ReportQueries.cs
+perl: s/coalesce\(returned_date, \@today::date \+ 1\)/coalesce(returned_date, greatest(due_date, \@today::date + 1))/
+tests: FullyQualifiedName~UtilizationEdgeTests
+
+file: src/Toolshed/Reports/ReportQueries.cs
+perl: s/join tools t on t.id = l.tool_id\n/join tools t on t.id = l.tool_id and not t.retired\n/
+tests: FullyQualifiedName~UtilizationEdgeTests
+
+# ---- Pagination, ETags, routing (PAGE-*, ETAG-*, GEN-3) ----
+file: src/Toolshed/Members/MembersEndpoints.cs
+perl: s/=> new\(search.Roles, search.Statuses, search.Q\);/=> new(null, search.Statuses, search.Q);/
+tests: FullyQualifiedName~ListMembersTests
+
+file: src/Toolshed/Reservations/ReservationsEndpoints.cs
+perl: s/new\(search.OwnerId, search.MemberId, search.ToolId, search.Statuses\);/new(null, search.MemberId, search.ToolId, search.Statuses);/
+tests: FullyQualifiedName~ListReservationsTests
+
+file: src/Toolshed/Infrastructure/Paging/QueryReader.cs
+perl: s/public const int DefaultLimit = 20;/public const int DefaultLimit = 25;/
+tests: FullyQualifiedName~MidWalkTests
+
+file: src/Toolshed/Members/MemberResource.cs
+perl: s/ETags.Compute\(row.Id, row.Email, row.DisplayName, row.Role, row.Status\)/ETags.Compute(row.Id, row.Email, row.DisplayName, row.Status)/
+tests: FullyQualifiedName~MemberETagAndPrecedenceTests
+
+file: src/Toolshed/Members/MemberResource.cs
+perl: s/ETags.Compute\(row.Id, row.Email, row.DisplayName, row.Role, row.Status\)/ETags.Compute(row.Id, row.Email, row.DisplayName, row.Role, row.Status, row.BalanceCents)/
+tests: FullyQualifiedName~MemberETagAndPrecedenceTests
+
+file: src/Toolshed/Tools/ToolsEndpoints.cs
+perl: s/ETags.MatchesIfNoneMatch\(http.Request, etag\)/http.Request.Headers.IfNoneMatch.ToString().Contains(etag)/
+tests: FullyQualifiedName~GetToolTests
+
+file: src/Toolshed/Program.cs
+perl: s/app.UseMiddleware<DotSegmentMiddleware>\(\);\n//
+tests: FullyQualifiedName~Operations.KestrelTests
+
+file: src/Toolshed/Program.cs
+perl: s/options.Limits.MaxRequestBodySize = 6 \* 1024 \* 1024/options.Limits.MaxRequestBodySize = 4 * 1024 * 1024/
+tests: FullyQualifiedName~Operations.KestrelTests
+
+# ---- Added after the final deep review ----
+file: src/Toolshed/Infrastructure/Ids.cs
+perl: s/        id.Length is >= 1 and <= 64\n/        true || id.Length is >= 1 and <= 64\n/
+tests: FullyQualifiedName~InputHygieneTests
+
+file: src/Toolshed/Reservations/ReservationQueries.cs
+perl: s/where member_id = \@memberId and status = 'reserved' and start_date >= \@today\)/where member_id = \@memberId and status in ('reserved', 'checked-out') and start_date >= \@today)/
+tests: FullyQualifiedName~ActiveItemTests
+
+file: src/Toolshed/Reservations/ReservationQueries.cs
+perl: s/\(select count\(\*\) from loans where member_id = \@memberId and status = 'active'\)/(select count(*) from loans where member_id = \@memberId)/
+tests: FullyQualifiedName~ActiveItemTests
+
+file: src/Toolshed/Tools/ToolsEndpoints.cs
+perl: s/forbidden: !http.GetCaller\(\).IsStaff && /forbidden: http.GetCaller().Role < Role.Admin \&\& /
+tests: FullyQualifiedName~StaffPermissionTests
+
+file: src/Toolshed/Members/MembersEndpoints.cs
+perl: s/forbidden: member => caller.Role < Role.Admin && member.Id != caller.MemberId\)/forbidden: member => caller.Role < Role.Admin \&\& (member.Id != caller.MemberId || caller.Role == Role.Staff))/
+tests: FullyQualifiedName~StaffPermissionTests
+
+file: src/Toolshed/Infrastructure/AuditLog.cs
+perl: s/db.AfterCommit\(\(\) => _logger.LogInformation\(/((Action)(() => _logger.LogInformation(/; s/details.Length > 0 \? ": " \+ details : ""\)\);/details.Length > 0 ? ": " + details : "")))();/
+tests: FullyQualifiedName~LoggingTests
+
+file: src/Toolshed/Infrastructure/Database/RequestDb.cs
+perl: s/(    public async Task RollbackAsync\(\)\n    \{\n)        _afterCommit.Clear\(\);\n/$1/
+tests: FullyQualifiedName~RequestDbCommitTests
+
+file: src/Toolshed/Infrastructure/Http/RequestLogMiddleware.cs
+perl: s/(            _logger.LogInformation\("\{Method\} \{Route\} \{Status\} \{ElapsedMs:0\} ms \(\{RequestId\}\)", http.Request.Method, route,\n                http.Response.StatusCode, Stopwatch.GetElapsedTime\(started\).TotalMilliseconds, http.TraceIdentifier\);\n)/$1$1/
+tests: FullyQualifiedName~LoggingTests
+
+file: src/Toolshed/Infrastructure/Http/RequestTransactionFilter.cs
+perl: s/            await IdempotencyStore.ReleaseAsync\(connection, claim\);\n/            _ = connection;\n/
+tests: FullyQualifiedName~IdempotencyDurabilityTests|FullyQualifiedName~Idempotency.IdempotencyTests.A_5xx
+
+file: src/Toolshed/Infrastructure/Json/JsonBody.cs
+perl: s/document.RootElement.ValueKind == JsonValueKind.Object && HasStorableNames\(document.RootElement\)/document.RootElement.ValueKind == JsonValueKind.Object/
+tests: FullyQualifiedName~InputHygieneTests
+
+file: src/Toolshed/Infrastructure/Json/JsonBody.cs
+perl: s/public const int MaxDepth = 1000;/public const int MaxDepth = 64;/
+tests: FullyQualifiedName~InputHygieneTests
+
+# ---- stage-1 v0.9 ----
+file: src/Toolshed/Tools/ToolsEndpoints.cs
+perl: s/(            errors.Add\("availableTo", "must be after availableFrom"\);\n        \})/$1\n        else if (availableFrom.HasValue \&\& availableTo.HasValue \&\& availableTo.Value.DayNumber - availableFrom.Value.DayNumber > 90)\n        {\n            errors.Add("availableTo", "must be at most 90 days after availableFrom");\n        }/
+tests: FullyQualifiedName~ToolBlockingTests
+
+file: src/Toolshed/Reservations/Booking.cs
+perl: s/if \(await ReservationQueries.OverlapsBlockingIntervalAsync\(/if (!walkIn \&\& await ReservationQueries.OverlapsBlockingIntervalAsync(/
+tests: FullyQualifiedName~WalkInTests.A_walk_in_overlapping_the_members_own_reservation_conflicts
+
+file: src/Toolshed/Reports/UtilizationReport.cs
+perl: s/: Math.Round\(/: Math.Min(1m, Math.Round(/; s/MidpointRounding.AwayFromZero\);/MidpointRounding.AwayFromZero));/
+tests: FullyQualifiedName~UtilizationEdgeTests
+
+# ---- stage-1 v0.10 ----
+file: src/Toolshed/Infrastructure/Paging/Page.cs
+perl: s/var items = rows.Take\(limit\).ToList\(\);/var items = rows.Take(limit > 1 ? limit - 1 : limit).ToList();/
+tests: FullyQualifiedName~FullPageTests
+
+file: src/Toolshed/Infrastructure/Json/JsonBody.cs
+perl: s/(    public static async Task<JsonElement\?> TryReadObjectAsync\(HttpRequest request, CancellationToken cancellationToken\)\n    \{\n)/$1        if (request.ContentType is { } contentType \&\& !contentType.StartsWith("application\/", StringComparison.Ordinal)) return null;\n/
+tests: FullyQualifiedName~CreateMemberTests.A_body_is_accepted_with_any_letter_case|FullyQualifiedName~PatchMemberTests.Admin_patches_display_name_role_and_status
+
+file: src/Toolshed/Infrastructure/Auth/ApiKeys.cs
+perl: s/Encoding.UTF8.GetBytes\(apiKey\)/Encoding.UTF8.GetBytes(apiKey.ToLowerInvariant())/
+tests: FullyQualifiedName~Foundations.AuthTests
+
+file: src/Toolshed/Members/MemberInput.cs
+perl: s/return displayName with \{ Value = trimmed \};/return required ? displayName with { Value = trimmed } : displayName;/
+tests: FullyQualifiedName~PatchMemberTests.Admin_patches_display_name_role_and_status
+
+file: src/Toolshed/Members/AdminSeeder.cs
+perl: s/select \@id, \@email, \@emailLower, \@displayName, \@displayNameLower, 'admin', 'active'/select \@id, \@email, \@emailLower, \@displayName, \@displayNameLower, 'staff', 'active'/
+tests: FullyQualifiedName~TestHookTests.Reset_recreates_the_admin_as_an_active_admin
+
+file: src/Toolshed/Members/MemberInput.cs
+perl: s/            && email.IndexOf\('\@', at \+ 1\) < 0;/            \&\& email.IndexOf('\@', at + 1) < 0\n            \&\& email.IndexOf('.', at) > at + 1 \&\& !email.Contains(' ') \&\& !email.Contains("..");/
+tests: FullyQualifiedName~CreateMemberTests.Any_email_that_meets_the_rules_is_accepted_as_given
+
+file: src/Toolshed/Members/MembersEndpoints.cs
+perl: s/MemberUpdate.ApplyAsync\(connection, transaction, member, displayName.Value, /MemberUpdate.ApplyAsync(connection, transaction, member, json.Value.TryGetProperty("displayName", out var raw) \&\& raw.ValueKind == System.Text.Json.JsonValueKind.String ? raw.GetString() : displayName.Value, /; s/return Results.Json\(MemberResource.From\(updated\)\);/return Results.Json(MemberResource.From(updated) with { DisplayName = updated.DisplayName.Trim() });/
+tests: FullyQualifiedName~PatchMemberTests.A_patched_display_name_is_stored_trimmed
+
+file: src/Toolshed/Members/MemberQueries.cs
+perl: s/EmailLower = TextRules.Lower\(member.Email\),/EmailLower = new string(member.Email.Select(c => c < (char)128 ? char.ToLowerInvariant(c) : c).ToArray()),/
+tests: FullyQualifiedName~CreateMemberTests.Non_ascii_email_differing_only_in_case_is_a_duplicate
